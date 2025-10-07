@@ -1,0 +1,9 @@
+cron:
+- description: "Daily 60-day rolling availability window maintenance"
+  url: /api/availability/cron/daily-maintenance
+  schedule: every day 03:00
+  timezone: Asia/Kolkata
+  retry_parameters:
+    min_backoff_seconds: 60
+    max_backoff_seconds: 300
+    max_retry_attempts: 3

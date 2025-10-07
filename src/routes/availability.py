@@ -4,7 +4,8 @@ from src.availabilityController import (
     create_availability_slots_for_all_psychologists,
     get_availability_for_psychologist,
     toggle_availability_full_day, toggle_availability_segment, toggle_availability_slot,
-    get_psychologist_breaks, add_psychologist_break, delete_psychologist_break
+    get_psychologist_breaks, add_psychologist_break, delete_psychologist_break,
+    daily_maintain_60_day_rolling_window
 )
 from src.authMiddleware import authenticate_jwt as authenticate_jwt_user, role_required
 
@@ -86,3 +87,26 @@ def add_break():
 @role_required('psychologist')
 def delete_break():
     return delete_psychologist_break()
+
+@availability_bp.route('/api/availability/cron/daily-maintenance', methods=['POST'])
+@authenticate_jwt_user
+@role_required('admin')
+def daily_maintenance():
+    """
+    Daily cron job endpoint: Maintain 60-day rolling availability window
+    
+    Schedule: Every day at 3:00 AM
+    Cron: 0 3 * * *
+    
+    This endpoint:
+    - Maintains 60-day rolling window from current date for all psychologists
+    - Extends existing psychologists' slots to maintain 60-day coverage
+    - Creates full 60 days for new psychologists
+    - Handles holidays and weekends automatically
+    - Uses smart gap-filling logic to avoid duplicates
+    
+    Usage:
+    curl -X POST "https://your-api.com/api/availability/cron/daily-maintenance" \
+      -H "Authorization: Bearer $ADMIN_TOKEN"
+    """
+    return daily_maintain_60_day_rolling_window()

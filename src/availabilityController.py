@@ -606,3 +606,201 @@ def toggle_availability_full_day():
         },
         message=f"Successfully set availability for {target_date} to {new_status}."
     )
+
+@with_error_handling
+def daily_maintain_60_day_rolling_window():
+    """
+    Daily cron job: Maintain rolling 60-day availability window for all psychologists
+    
+    Logic:
+    - For existing psychologists: Extend slots to maintain 60-day window from today
+    - For new psychologists: Create full 60 days of slots
+    - Always maintain 60 days from current date
+    """
+    try:
+        supabase = get_supabase_client()
+        today = datetime.now().date()
+        target_end_date = today + timedelta(days=60)  # Always 60 days from today
+        
+        logger.info(f"Starting daily 60-day rolling window maintenance for {today} to {target_end_date}")
+        
+        # Get holidays for the entire period to avoid multiple queries
+        holidays_result = supabase.table('holidays')\
+            .select('date')\
+            .gte('date', today.isoformat())\
+            .lte('date', target_end_date.isoformat())\
+            .execute()
+        
+        holiday_dates = {holiday['date'] for holiday in holidays_result.data} if holidays_result.data else set()
+        logger.info(f"Found {len(holiday_dates)} holidays in period: {sorted(holiday_dates)}")
+        
+        # Get all active psychologists
+        psychologists_result = supabase.table('psychologists')\
+            .select('id, name, created_at')\
+            .eq('active', True)\
+            .execute()
+        
+        if not psychologists_result.data:
+            logger.warning("No active psychologists found")
+            return success_response(
+                data={'psychologists_processed': 0, 'total_slots_created': 0},
+                message="No active psychologists found"
+            )
+        
+        total_slots_created = 0
+        psychologists_processed = []
+        
+        for psychologist in psychologists_result.data:
+            psychologist_id = psychologist['id']
+            psychologist_name = psychologist.get('name', 'Unknown')
+            
+            try:
+                # Get existing future slots for this psychologist (from today onwards)
+                existing_slots_result = supabase.table('availability')\
+                    .select('time_slot')\
+                    .eq('psychologist_id', psychologist_id)\
+                    .gte('time_slot', today.isoformat())\
+                    .order('time_slot')\
+                    .execute()
+                
+                existing_slots = existing_slots_result.data if existing_slots_result.data else []
+                
+                # Find the last date they have slots
+                if existing_slots:
+                    # Extract dates from existing slots and find the maximum
+                    existing_dates = set()
+                    for slot in existing_slots:
+                        slot_date = datetime.fromisoformat(slot['time_slot']).date()
+                        existing_dates.add(slot_date)
+                    
+                    last_slot_date = max(existing_dates) if existing_dates else today - timedelta(days=1)
+                    logger.info(f"Psychologist {psychologist_name} has slots until {last_slot_date}")
+                else:
+                    # No existing slots - new psychologist or needs full creation
+                    last_slot_date = today - timedelta(days=1)
+                    logger.info(f"Psychologist {psychologist_name} has no future slots - will create full 60 days")
+                
+                # Determine what dates need slots created
+                if last_slot_date < target_end_date:
+                    # Need to create slots from (last_slot_date + 1) to target_end_date
+                    creation_start_date = max(last_slot_date + timedelta(days=1), today)
+                    
+                    slots_created = create_slots_for_date_range_with_holidays(
+                        psychologist_id=psychologist_id,
+                        start_date=creation_start_date,
+                        end_date=target_end_date,
+                        holiday_dates=holiday_dates,
+                        existing_slots=existing_slots
+                    )
+                    
+                    total_slots_created += slots_created
+                    
+                    psychologists_processed.append({
+                        'id': psychologist_id,
+                        'name': psychologist_name,
+                        'slots_created': slots_created,
+                        'previous_coverage_until': last_slot_date.isoformat(),
+                        'new_coverage_until': target_end_date.isoformat()
+                    })
+                    
+                    logger.info(f"Created {slots_created} slots for {psychologist_name} (from {creation_start_date} to {target_end_date})")
+                else:
+                    logger.info(f"Psychologist {psychologist_name} already has adequate coverage until {last_slot_date}")
+                    
+            except Exception as e:
+                logger.error(f"Error processing psychologist {psychologist_name} ({psychologist_id}): {str(e)}")
+                continue
+        
+        logger.info(f"Daily rolling window maintenance completed: {total_slots_created} slots created for {len(psychologists_processed)} psychologists")
+        
+        return success_response(
+            data={
+                'total_slots_created': total_slots_created,
+                'psychologists_processed': len(psychologists_processed),
+                'total_psychologists': len(psychologists_result.data),
+                'holidays_excluded': len(holiday_dates),
+                'coverage_period': {
+                    'start': today.isoformat(),
+                    'end': target_end_date.isoformat(),
+                    'days': 60
+                },
+                'processed_details': psychologists_processed
+            },
+            message=f"Daily 60-day rolling window maintenance completed: {total_slots_created} slots created",
+            status_code=200
+        )
+        
+    except Exception as e:
+        logger.error(f"Daily rolling window maintenance failed: {str(e)}")
+        raise DatabaseError(f"Daily rolling window maintenance failed: {str(e)}")
+
+def create_slots_for_date_range_with_holidays(psychologist_id, start_date, end_date, holiday_dates, existing_slots=None):
+    """
+    Create availability slots for a psychologist for a specific date range
+    Respects holidays, weekends, and existing slots
+    """
+    supabase = get_supabase_client()
+    
+    # Convert existing slots to a set of datetime strings for quick lookup
+    existing_slot_times = set()
+    if existing_slots:
+        for slot in existing_slots:
+            existing_slot_times.add(slot['time_slot'])
+    
+    batch_slots = []
+    slots_created = 0
+    current_date = start_date
+    
+    while current_date <= end_date:
+        # Skip weekends (Saturday=5, Sunday=6)
+        if current_date.weekday() >= 5:
+            current_date += timedelta(days=1)
+            continue
+        
+        # Skip holidays
+        if current_date.isoformat() in holiday_dates:
+            logger.debug(f"Skipping holiday: {current_date}")
+            current_date += timedelta(days=1)
+            continue
+        
+        # Create slots from 9:00 AM to 6:00 PM (30-minute intervals)
+        start_time = datetime.combine(current_date, datetime.min.time().replace(hour=9))
+        end_time = datetime.combine(current_date, datetime.min.time().replace(hour=18))
+        
+        current_time = start_time
+        while current_time < end_time:
+            slot_timestamp = current_time.isoformat()
+            
+            # Check if slot already exists
+            if slot_timestamp not in existing_slot_times:
+                batch_slots.append({
+                    "psychologist_id": psychologist_id,
+                    "time_slot": slot_timestamp,
+                    "availability_status": "Available"
+                })
+                slots_created += 1
+            
+            current_time += timedelta(minutes=30)
+        
+        current_date += timedelta(days=1)
+    
+    # Insert slots in batches to avoid timeout
+    if batch_slots:
+        chunk_size = 100
+        for i in range(0, len(batch_slots), chunk_size):
+            chunk = batch_slots[i:i + chunk_size]
+            try:
+                # Use upsert to handle any potential duplicates gracefully
+                supabase.table('availability').upsert(chunk, on_conflict='psychologist_id,time_slot').execute()
+                logger.debug(f"Inserted batch {i//chunk_size + 1}: {len(chunk)} slots for psychologist {psychologist_id}")
+            except Exception as e:
+                logger.error(f"Error inserting batch for psychologist {psychologist_id}: {str(e)}")
+                # Try individual inserts as fallback
+                for slot in chunk:
+                    try:
+                        supabase.table('availability').insert(slot).execute()
+                    except Exception:
+                        # Skip duplicates silently
+                        pass
+    
+    return slots_created
