@@ -217,7 +217,7 @@ jobs:
         name: production-deployment-${{ steps.tag.outputs.tag }}
         path: deployment.tar.gz
         
-    - name: 🔄 Create backup and deploy
+    - name: � Deploy to Production
       uses: appleboy/ssh-action@v1.0.0
       with:
         host: ${{ secrets.PRODUCTION_HOST }}
@@ -225,73 +225,9 @@ jobs:
         key: ${{ secrets.PRODUCTION_SSH_KEY }}
         port: ${{ secrets.PRODUCTION_PORT || 22 }}
         script: |
-          set -e  # Exit on any error
-          
-          echo "Starting production deployment..."
-          
-          # Navigate to application directory
-          cd /opt/psychology-booking
-          
-          # Create backup with timestamp
-          BACKUP_NAME="pre-deploy-$(date +%Y%m%d_%H%M%S)"
-          sudo -u psychology tar -czf backups/$BACKUP_NAME.tar.gz app/ .env
-          echo "Backup created: $BACKUP_NAME.tar.gz"
-          
-          # Download deployment package (you'll need to implement artifact download)
-          # For now, assuming the code is pulled via git
-          cd app
-          sudo -u psychology git fetch origin
-          sudo -u psychology git reset --hard origin/main
-          
-          # Install/update dependencies
-          sudo -u psychology /opt/psychology-booking/venv/bin/pip install -r requirements.txt
-          
-          # Run any database migrations
-          # sudo -u psychology /opt/psychology-booking/venv/bin/python src/migrations.py
-          
-          # Graceful restart with zero-downtime
-          echo "Performing graceful restart..."
-          
-          # Test configuration
-          sudo -u psychology /opt/psychology-booking/venv/bin/python -c "
-          import sys
-          sys.path.append('/opt/psychology-booking/app')
-          try:
-              from src.index import app
-              print('Configuration test passed')
-          except Exception as e:
-              print(f'Configuration test failed: {e}')
-              sys.exit(1)
-          "
-          
-          # Reload application
-          sudo systemctl reload psychology-booking
-          sleep 5
-          
-          # Verify deployment
-          if sudo systemctl is-active --quiet psychology-booking; then
-            echo "Application is running"
-          else
-            echo "Application failed to start, rolling back..."
-            sudo -u psychology tar -xzf backups/$BACKUP_NAME.tar.gz
-            sudo systemctl restart psychology-booking
-            exit 1
-          fi
-          
-          # Health check
-          sleep 10
-          if curl -f https://yourdomain.com/health; then
-            echo "Health check passed"
-          else
-            echo "Health check failed, investigate immediately"
-            exit 1
-          fi
-          
-          # Cleanup old backups (keep last 10)
-          cd /opt/psychology-booking/backups
-          ls -t pre-deploy-*.tar.gz | tail -n +11 | xargs -r rm
-          
-          echo "Production deployment completed successfully!"
+          echo "🚀 Starting automatic deployment..."
+          ~/deploy.sh
+          echo "✅ Deployment completed successfully!"
           
     - name: 📢 Create GitHub Release
       uses: actions/create-release@v1
