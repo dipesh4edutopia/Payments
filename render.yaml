@@ -1,0 +1,56 @@
+services:
+  # Main Flask API Web Service
+  - type: web
+    name: payments-api
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn src.index:app --timeout 300 --workers 2
+    healthCheckPath: /
+    envVars:
+      - key: FLASK_ENV
+        value: production
+      - key: FLASK_DEBUG
+        value: "False"
+      - key: PYTHONUNBUFFERED
+        value: "TRUE"
+      - key: PYTHONPATH
+        value: /opt/render/project/src
+      - key: SUPABASE_URL
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: SUPABASE_KEY
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: SUPABASE_SERVICE_KEY
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: JWT_SECRET_KEY
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: JWT_ALGORITHM
+        value: HS256
+      - key: JWT_EXPIRATION_HOURS
+        value: "24"
+      - key: SMTP_SERVER
+        value: smtp.gmail.com
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USE_TLS
+        value: "True"
+      - key: SMTP_USER
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: SMTP_PASSWORD
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: SMTP_FROM
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: RAZORPAY_KEY_ID
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: RAZORPAY_KEY_SECRET
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: ADMIN_EMAIL
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: ADMIN_PASSWORD
+        sync: false   # Set this in Render Dashboard (Environment tab)
+      - key: GOOGLE_PLAY_PACKAGE_NAME
+        value: com.thoughtpro.psychology
+      - key: PAGE_SIZE
+        value: "20"
+      - key: LOG_LEVEL
+        value: INFO

@@ -126,6 +126,7 @@ db.sqlite3-journal
 
 # Google Cloud
 app.yaml.local
+app.yaml
 *.pyc
 
 # Sensitive files
